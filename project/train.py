@@ -6,6 +6,8 @@ from minitorch.MNISTIterator import MNISTIterator, load_mnist
 from minitorch.optim import SGD
 from minitorch import CrossEntropyLoss
 from model import MNISTModel
+
+DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
 import time
 
 
@@ -21,11 +23,11 @@ def train_epoch(model, train_iterator, optimizer, loss_fn):
         loss.backward()
         optimizer.step()
         
-        total_loss += loss.data
+        total_loss += loss.item()
         batch_count += 1
         
         if batch_count % 10 == 0:
-            print(f"Batch {batch_count}, Loss: {loss.data:.4f}")
+            print(f"Batch {batch_count}, Loss: {loss.item():.4f}")
     
     return total_loss / batch_count if batch_count > 0 else 0.0
 
@@ -39,7 +41,7 @@ def main():
     optimizer = SGD(model.parameters(), lr=learning_rate)
     loss_fn = CrossEntropyLoss()
     
-    train_images, train_labels = load_mnist(kind="train")
+    train_images, train_labels = load_mnist(data_dir=DATA_DIR, kind="train")
     train_iterator = MNISTIterator(train_images, train_labels, batch_size=batch_size)
     
     print("开始训练...")
