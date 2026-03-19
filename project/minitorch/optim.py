@@ -24,7 +24,16 @@ class SGD(Optimizer):
             None
         """
         # TODO: implement the logic above
-        raise NotImplementedError("SGD zero_graad not implemented")
+        # 参数梯度清零
+        def zero_grad(self) -> None:
+            for param in self.parameters:
+                # None没有梯度，则跳过
+                if param.value is None:
+                    continue
+                param.value.derivative = None
+                param.value.grad = None
+        
+        
 
     def step(self) -> None:
         """
@@ -36,6 +45,16 @@ class SGD(Optimizer):
         tensor parameters (with `grad`) are supported.
         """
         # TODO: implement the logic above
+        for param in self.parameters:
+            # 判断值是否存在，如果值为None，它就没有derivative属性
+            if param.value is None:
+                continue
+            if param.value.derivative is not None:
+                param.value = param.value - self.lr * param.value.derivative
+            if param.value.grad is not None:
+                param.value = param.value - self.lr * param.value.grad
+            
+            
         raise NotImplementedError("SGD step not implemented")
     
     def _print(self) -> None:

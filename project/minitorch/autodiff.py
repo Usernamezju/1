@@ -104,8 +104,56 @@ def topological_sort(variable: Variable) -> Iterable[Variable]:
     # TODO:
     # 1. Ensure that you visit the computation graph in a post-order depth-first search.
     # 2. When the children nodes of the current node are already visited, the current node can then be visited.
-    raise NotImplementedError("topological_sort not implemented")
+    all_nodes = {}  #用字典查找的更快 
+    in_degree = {} 
+
+    def collect(var):
+        # 已访问过或是常量就跳过
+        if  var.unique_id in all_nodes or var.is_constant(): #这里是否var和var.unique_id都可以？
+            return
+        # 把当前节点存入all_nodes和in_degree
+        all_nodes[var.unique_id] = var
+        in_degree[var.unique_id] = 0
+        
+        # 如果不是叶节点，递归收集父节点
+        if not var.is_leaf(): 
+            for parent in var.parents:
+                collect(parent) 
+
+    collect(variable)
+
+    # 统计每个节点的入度
+    for var in all_nodes.values(): #为什么要.values()?
+        if not var.is_leaf():
+            for parent in var.parents: 
+
+                if parent.unique_id in in_degree:
+                    in_degree[parent.unique_id] += 1
+
+    # Kahn算法
+    # 入度为0的节点作为起点
+    queue = [uid for uid, deg in in_degree.items() if deg == 0]
+    order = []
+    idx = 0  
+
+    while idx < len(queue):
+        uid = queue[idx]
+        idx +=1  
+
+        var = all_nodes[uid]
+        order.append(var)  # 加入到序列中
+
+        if not var.is_leaf():
+            for parent in var.parents: 
+                if parent.unique_id in in_degree:
+                    in_degree[parent.unique_id] -= 1
+                    # 入度为0说明所有子节点都处理完了
+                    if in_degree[parent.unique_id] == 0:
+                        queue.append(parent.unique_id)
+
+    return order  
     # END Task1.2
+    
 
 
 def backpropagate(variable: Variable, deriv: Any) -> None:
@@ -131,7 +179,28 @@ def backpropagate(variable: Variable, deriv: Any) -> None:
     # 1. Traverse nodes in topological order
     # 2. If the node is a leaf, the derivative should be accumulated
     # 3. Otherwise, the derivative should be propagated via chain rule
-    raise NotImplementedError("backpropagate not implemented")
+     # 排序
+    for var in topological_sort(variable): 
+        
+        # 当前节点的梯度
+        d = grads[var.unique_id]
+        
+        # 如果是叶节点
+        if var.is_leaf(): 
+            var.accumulate_derivative(d) 
+        
+        # 如果是非叶节点
+        else:
+            for parent, grad in var.chain_rule(d):  
+                # 父节点是常量则跳过
+                if parent.is_constant(): 
+                    continue
+                # 累加梯度
+                if parent.unique_id in grads:  # 判断是否已有梯度
+                    grads[parent.unique_id] += grad   # 累加
+                else:
+                    grads[parent.unique_id] = grad     # 赋值
+                    #如何保证安全：先判断需要累加的梯度在字典中是否存在
     # END Task1.2
 
 

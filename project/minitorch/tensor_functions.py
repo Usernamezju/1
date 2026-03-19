@@ -68,12 +68,17 @@ class Function:
             raw_vals.append(v.detach())
         # Begin Task 1.1
         # TODO：
-        # 1. Create the context.
-        # 2. Call forward.
-        # 3. Create the history.
-        # 4. Create new Tensor with computed tensordata and history with the same backend.
         
-        raise NotImplementedError("Function.apply not implemented.")
+        # 1. Create the context.
+        context = Context(not need_grad)  #不需要自动求导
+        # 2. Call forward.
+        c = cls._forward(context, *raw_vals)   #调用前向传播函数
+        # 3. Create the history.
+        back = None #创建
+        if need_grad:
+            back = minitorch.History(cls, ctx, vals) #赋值，保存新节点的运算历史，包括运算类型、亲节点及上下文,minitorch是包名
+        # 4. Create new Tensor with computed tensordata and history with the same backend.
+        return minitorch.Tensor(c._tensor, back, backend=c.backend)  #c._tensor是表示传入张量的数据，backend代表后端，是用CPU还是GPU
         # End Task 1.1
 
 # Specific Functions

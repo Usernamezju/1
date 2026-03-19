@@ -104,7 +104,67 @@ class TensorOps:
         Returns:
             (d_a, d_b)
         """
-        pass
+        # 初始化参数
+        N, C_in, H_in, W_in = a.shape
+        C_out, C_in2, KH, KW = b.shape
+        assert C_in == C_in2
+
+        sh, sw = stride
+        ph, pw = padding
+
+        _, _, H_out, W_out = grad_out.shape
+
+        d_a = a.zeros(a.shape)
+        d_b = b.zeros(b.shape)
+        # 将张量转化为Numpy数组，来防止记载过量的计算图导致内存爆炸
+        a_storage, a_strides = a._tensor._storage, a._tensor._strides
+        b_storage, b_strides = b._tensor._storage, b._tensor._strides
+        go_storage, go_strides = grad_out._tensor._storage, grad_out._tensor._strides
+        da_storage, da_strides = d_a._tensor._storage, d_a._tensor._strides
+        db_storage, db_strides = d_b._tensor._storage, d_b._tensor._strides
+
+        go_index = np.zeros(4, dtype=np.int32)
+        a_index  = np.zeros(4, dtype=np.int32)
+        b_index  = np.zeros(4, dtype=np.int32)
+        da_index = np.zeros(4, dtype=np.int32)
+        db_index = np.zeros(4, dtype=np.int32)
+        
+        # 循环遍历每一个元素
+        for n in range(N):
+            for c_out in range(C_out):
+                for h_out in range(H_out):
+                    for w_out in range(W_out):
+                        for c_in in range(C_in):
+                            for kh in range(KH):
+                                for kw in range(KW):
+                                    # 通过逆向公式计算出每一个out对应的in
+                                    h_in = h_out * sh + kh - ph
+                                    w_in = w_out * sw + kw - pw
+                                    # 判断是否合法
+                                    if 0 <= h_in < H_in and 0 <= w_in < W_in:
+
+                                        # 读出每个位置对应的三个值
+                                        go_index[0], go_index[1], go_index[2], go_index[3] = n, c_out, h_out, w_out
+                                        go_pos = index_to_position(go_index, go_strides)
+                                        go_val = grad_out[n, c_out, h_out, w_out].value
+
+                                        a_index[0], a_index[1], a_index[2], a_index[3] = n, c_in, h_in, w_in
+                                        a_pos = index_to_position(a_index, a_strides)
+                                        a_val = a[n, c_in, h_in, w_in].value
+
+                                        b_index[0], b_index[1], b_index[2], b_index[3] = c_out, c_in, kh, kw
+                                        b_pos = index_to_position(b_index, b_strides)
+                                        b_val = b[c_out, c_in, kh, kw].value
+
+                                        # 累加梯度--链式法则
+                                        db_index[0], db_index[1], db_index[2], db_index[3] = c_out, c_in, kh, kw
+                                        db_pos = index_to_position(db_index, db_strides)
+                                        db_storage[db_pos] += go_val * a_val
+
+                                        da_index[0], da_index[1], da_index[2], da_index[3] = n, c_in, h_in, w_in
+                                        da_pos = index_to_position(da_index, da_strides)
+                                        da_storage[da_pos] += go_val * b_val
+                                        
     cuda = False
 
 
@@ -557,14 +617,23 @@ def tensor_map(
         out_index: Index = np.zeros(len(out_shape), dtype=np.int32)
         in_index: Index = np.zeros(len(in_shape), dtype=np.int32)
         # TODO:
-        # 1. Traverse the output position.
-        # 2. Convert linear index to multi-d index for output.
-        # 3. Broadcast output index to input index.
-        # 4. Convert multi-d index to position in storage.
-        # 5. Compute the output value with the input value using fn.
         # For example, (1, 2) using neg: (-1, -2)
+        # 1. Traverse the output position.计算元素个数,用int将tensor转化为int类型
+        for ordinal in range(int(np.prod(out_shape))):
 
-        raise NotImplementedError("tensor_map not implemented")
+        # Step 2: Convert linear index to multi-d index for output
+            to_index(ordinal, out_shape, out_index)
+
+            # Step 3: Broadcast output index to input index
+            broadcast_index(out_index, out_shape, in_shape, in_index)
+
+            # Step 4: Convert multi-d index to position in storage
+            out_pos = index_to_position(out_index, out_strides)
+            in_pos  = index_to_position(in_index,  in_strides)
+
+            # Step 5: Compute the output value with the input value using fn
+            out_storage[out_pos] = fn(in_storage[in_pos])
+
         # End Task 1.3
 
     return _map
@@ -606,13 +675,18 @@ def tensor_zip(
 
         # TODO:
         # 1. Traverse the output position.
-        # 2. Convert linear index to multi-d index for output.
-        # 3. Broadcast output index to each input.
-        # 4. Convert multi-d index to position in storage.
-        # 5. Compute the output value with the input values using fn.
-        # For example, (1, 2) and (3, 4) using add: (1+3, 2+4)
-
-        raise NotImplementedError("tensor_zip not implemented")
+        for ordinal in range(int(np.prod(out_shape))):
+            # 2. Convert linear index to multi-d index for output.
+            to_index(ordinal, out_shape, out_index)
+            # 3. Broadcast output index to each input.
+            broadcast_index(out_index, out_shape, a_shape, a_index)
+            # 4. Convert multi-d index to position in storage.
+            out_pos = index_to_position(out_index, out_strides)
+            a_pos = index_to_position(a_index, a_strides)
+            b_pos = index_to_position(out_index, b_strides)
+            # 5. Compute the output value with the input values using fn.
+            out_storage[out_pos] = fn(a_storage[a_pos], b_storage[b_pos])
+            # For example, (1, 2) and (3, 4) using add: (1+3, 2+4)
         # End Task 1.3
     return _zip
 
@@ -654,7 +728,22 @@ def tensor_reduce(
         # 4. Iterate over the reduction dimension with indices on other dimensions the same with output.
         # For each value, renew the accumulator using fn over the input value and the old value of accumulator.
         # For example, ((1, 2), (3, 4)) reducing on dim = 0 with add: ((1+3, 2+4))
+        for ordinal in range(int(np.prod(out_shape))):                    # (2)
 
+            to_index(ordinal, out_shape, out_index)                       # (3)
+
+            out_pos = index_to_position(out_index, out_strides)
+            accum = out_storage[out_pos]                                  # (4)
+
+            for d in range(len(out_shape)):
+                a_index[d] = out_index[d]                                 # (5)
+
+            for i in range(a_shape[reduce_dim]):                          # (6)
+                a_index[reduce_dim] = i                                   # (7)
+                a_pos = index_to_position(a_index, a_strides)             # (8)
+                accum = fn(accum, a_storage[a_pos])                       # (9)
+
+            out_storage[out_pos] = accum     
         raise NotImplementedError("tensor_reduce not implemented")
         # End Task 1.3
     return _reduce

@@ -4,7 +4,7 @@ import math
 from . import operators
 from .autodiff import Context
 from .tensor import Tensor
-from .tensor_functions import Function, rand, tensor
+from .tensor_functions import Function,Conv2d, rand, tensor,zeros
 from .module import Module, Parameter
 import numpy as np
 
@@ -72,8 +72,11 @@ class Linear(Module):
         super().__init__()
         # TODO:
         # 1. Initialize self.weights to be a random parameter of (in_size, out_size).
+        self.weights = Parameter(rand((in_size, out_size)))
         # 2. Initialize self.bias to be a random parameter of (out_size,).
+        self.bias = Parameter(rand((out_size,)))
         # 3. Set self.out_size to be out_size.
+        self.out_size = out_size
         raise NotImplementedError("Linear init not implemented")
     
 
@@ -82,9 +85,10 @@ class Linear(Module):
         batch, in_size = x.shape
         # Ensure 2D input: (batch, in_size)
         x_flat = x.contiguous().view(batch, in_size)
-
         # TODO:
-        raise NotImplementedError("Linear forward not implemented")
+        # 计算输出
+        out = x_flat @ self.weights + self.bias
+        return out
 
 
 class Conv2d(Module):
@@ -106,15 +110,25 @@ class Conv2d(Module):
 
         # TODO:
         # Initialize parameters with Xavier initialization.
+        # 使用Xavier初始化参数，防止数值过大
+        
+        fan_in = in_channels * kh * kw
+        fan_out = out_channels * kh * kw
+        self.weight = Parameter(rand(out_channels, in_channels, kh, kw) * np.sqrt(2.0 / (fan_in + fan_out)))
+        self.bias = Parameter(zeros(out_channels,)) #将偏置初始化为0,我自己导入了tensor_functions中的zeros函数
         # weight: (out_channels, in_channels, kh, kw)
         # bias: (out_channels,)
-        raise NotImplementedError("Conv2d init not implemented")
+        
 
     def forward(self, x: Tensor) -> Tensor:
         # TODO:
         # compute conv2d with x and weight
+        from .tensor_functions import Conv2d as conv2d #通过as将Conv2d实例化
+        return conv2d.apply(x, self.weight.value, self.bias.value, (1,1), (1,1)) # 调用conv2d中的apply方法,后面两个参数是hard code的步长和padding
+        # .value 是因为 Parameter 是对 Tensor 的包装，.apply() 需要原始 Tensor
+        
         # add bias
-        raise NotImplementedError("Conv2d forward not implemented")
+        
 
 
 class MaxPool2d(Module):
@@ -131,9 +145,12 @@ class MaxPool2d(Module):
         # TODO:
         # 1. Tile input into patches
         # tiles shape: (batch, channel, new_h, new_w, kh * kw)
+        tiles ,new_h, new_w = tile(x, self.kernel)
         # 2. Max over last dimension
+        pooled = max(tiles,dim=4)
         # 3. Reshape back to image shape
-        raise NotImplementedError("MaxPool2d forward not implemented")
+        batch, channel = x.shape[0], x.shape[1]
+        return pooled.view(batch, channel, new_h, new_w) 
 
 
 class Flatten(Module):
@@ -162,11 +179,15 @@ class Sequential(Module):
     def __init__(self, *modules: Module):
         super().__init__()
         # TODO: Save the provided modules in an attribute, e.g., self.modules = modules
-        raise NotImplementedError("Sequential init not implemented")
+        self.modules = modules
+        for i, m in enumerate(modules):
+            setattr(self, f"layer_{i}", m)
+        
 
     def forward(self, x: Tensor) -> Tensor:
         # TODO: Pass input x through each module in self.modules sequentially.
-        raise NotImplementedError("Sequential forward not implemented")
+        for m in self.modules:
+            x = m(x)
         
 
 
@@ -177,7 +198,8 @@ class Sequential(Module):
 class ReLU(Module):
     def forward(self, x: Tensor) -> Tensor:
         # TODO: ReLU
-        raise NotImplementedError("ReLU forward not implemented")
+        from .tensor_functions import ReLU as relu
+        return relu.apply(x)
 
 # ==============================================================================
 # Part 4: Loss Function
@@ -191,10 +213,16 @@ class CrossEntropyLoss(Module):
         dim = 1  # class dimension
         # TODO:
         # Log-softmax along class dimension, probably shift by max for numerical stability
-       
+        max_val = max(predictions, dim=dim)
+        shifted = predictions - max_val
+        log_sum_exp = shifted.exp().sum(dim=dim).log()
+        log_probs = shifted - log_sum_exp
+        return -(targets * log_probs).sum(dim=dim).mean()
+        
+        
         # Cross entropy: -mean(sum(targets * log_probs, dim))
         
-        raise NotImplementedError("CrossEntropyLoss forward not implemented")
+        
 
 # End Task 2.3
 

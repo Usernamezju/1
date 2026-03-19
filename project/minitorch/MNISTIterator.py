@@ -31,10 +31,12 @@ class MNISTIterator:
 
         # Preprocess data
         
-        images = images.astype(np.float32)
+        self.images = images.astype(np.float32)
         self.labels = labels.astype(np.int64)
         # TODO: Reshape `images` to (N, 1, 28, 28) and normalize pixels to [0, 1].
-        raise NotImplementedError("MNISTIterator init not implemented")
+        images = images.reshape(images.shape[0], 1, 28, 28)
+        images = images / 255.0
+        # 灰度图的像素本来在0-255之间
 
 
     def __iter__(self):
@@ -49,14 +51,21 @@ class MNISTIterator:
             raise StopIteration
         num_classes = 10
         # TODO:
+        
         # 1. Calculate start and end indices for the current batch.
+        start_idx = self.current_batch * self.batch_size
         # 2. Slice images and labels
+        images = self.images[start_idx:start_idx + self.batch_size]
         # 3. One-hot encode labels
+        labels = self.one_hot_encode(self.labels[start_idx:start_idx + self.batch_size], num_classes)
+        # ？
         # 4. Convert to Tensors
-
+        image_tensor = self.backend.tensor(images)
+        label_tensor = self.backend.tensor(labels)
         self.current_batch += 1
+        return image_tensor, label_tensor
+        
 
-        raise NotImplementedError("MNISTIterator next not implemented")
 # End Task 2.4
 
 # Helper functions(only for example)
