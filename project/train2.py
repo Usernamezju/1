@@ -6,7 +6,6 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import time
-import numpy as np
 
 from minitorch import Tensor
 from minitorch.MNISTIterator import load_mnist, MNISTIterator
@@ -22,7 +21,7 @@ INPUT_SIZE = 28 * 28
 OUTPUT_SIZE = 10
 TRAIN_BATCHES = 100          # 每个 epoch 训练多少个 batch
 VAL_BATCHES = 20             # 每个 epoch 验证多少个 batch
-DATA_DIR = "./data"
+DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
 # ========================================
 
 # 构建模型：两层全连接网络，使用 Sequential 容器
@@ -94,8 +93,8 @@ def evaluate(model, loader, loss_fn, num_batches):
         # 计算准确率
         pred_np = predictions.to_numpy()
         label_np = labels.to_numpy()
-        pred_class = np.argmax(pred_np, axis=1)
-        true_class = np.argmax(label_np, axis=1)
+        pred_class = pred_np.argmax(axis=1)
+        true_class = label_np.argmax(axis=1)
         correct += (pred_class == true_class).sum()
         total += labels.shape[0]
 

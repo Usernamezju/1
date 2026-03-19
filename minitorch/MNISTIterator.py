@@ -25,18 +25,18 @@ class MNISTIterator:
         self.shuffle = shuffle
         self.num_samples = images.shape[0]
         self.num_batches = math.ceil(self.num_samples / batch_size)
-        
+
         self.current_batch = 0
         self.indices = np.arange(self.num_samples)
 
         # Preprocess data
-        
+
         self.images = images.astype(np.float32)
         self.labels = labels.astype(np.int64)
         # TODO: Reshape `images` to (N, 1, 28, 28) and normalize pixels to [0, 1].
-        self.images = images.reshape(images.shape[0], 1, 28, 28)
-        self.images = images / 255.0
-        
+        self.images = self.images.reshape(self.num_samples, 1, 28, 28)
+        self.images = self.images / 255.0
+
         # 灰度图的像素本来在0-255之间
 
 
@@ -52,7 +52,7 @@ class MNISTIterator:
             raise StopIteration
         num_classes = 10
         # TODO:
-        
+
         # 1. Calculate start and end indices for the current batch.
         start_idx = self.current_batch * self.batch_size
         end_idx = min(start_idx + self.batch_size, self.num_samples)
@@ -139,4 +139,4 @@ def load_mnist(data_dir: str = "./data", kind: str = "train") -> Tuple[np.ndarra
         images = np.frombuffer(imgpath.read(), dtype=np.uint8).reshape(num, rows, cols)
 
     return images, labels
-    
+
