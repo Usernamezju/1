@@ -77,8 +77,7 @@ class Linear(Module):
         self.bias = Parameter(rand((out_size,)))
         # 3. Set self.out_size to be out_size.
         self.out_size = out_size
-        raise NotImplementedError("Linear init not implemented")
-    
+       
 
     def forward(self, x: Tensor) -> Tensor:
 
@@ -87,7 +86,9 @@ class Linear(Module):
         x_flat = x.contiguous().view(batch, in_size)
         # TODO:
         # 计算输出
-        out = x_flat @ self.weights + self.bias
+        # out = x_flat @ self.weights + self.bias
+        #如果直接拿Parameter算，会因为类型不匹配导致前向传播报错。
+        out = x_flat @ self.weights.value + self.bias.value
         return out
 
 
@@ -114,7 +115,10 @@ class Conv2d(Module):
         
         fan_in = in_channels * kh * kw
         fan_out = out_channels * kh * kw
-        self.weight = Parameter(rand(out_channels, in_channels, kh, kw) * np.sqrt(2.0 / (fan_in + fan_out)))
+        scale = math.sqrt(2.0 / (fan_in + fan_out))
+        self.weight = Parameter(rand((out_channels, in_channels, kh, kw)) * scale)
+        # 用元组是为了和rand()定义一致，防止参数过多
+        # 让张量先创建，再乘以标量，而不是在创建时直接乘。
         self.bias = Parameter(zeros(out_channels,)) #将偏置初始化为0,我自己导入了tensor_functions中的zeros函数
         # weight: (out_channels, in_channels, kh, kw)
         # bias: (out_channels,)
@@ -123,11 +127,17 @@ class Conv2d(Module):
     def forward(self, x: Tensor) -> Tensor:
         # TODO:
         # compute conv2d with x and weight
-        from .tensor_functions import Conv2d as conv2d #通过as将Conv2d实例化
-        return conv2d.apply(x, self.weight.value, self.bias.value, (1,1), (1,1)) # 调用conv2d中的apply方法,后面两个参数是hard code的步长和padding
-        # .value 是因为 Parameter 是对 Tensor 的包装，.apply() 需要原始 Tensor
+        # .apply自动求导
+        # 把stride，padding转成Tensor，进入计算图
+        stride = tensor(list(self.stride), backend=x.backend)
+        padding = tensor(list(self.padding), backend=x.backend)
+        return Conv2d.apply(x, self.weight.value, self.bias.value, stride, padding)
+        #这里用.apply()方法，但是我们发现Conv2d.apply()中貌似没有过这个方法，.apply来自于Function这个父类
+        # 后面两个参数是hard code的步长和padding
+        # .value是因为Parameter是对Tensor的包装，.apply()需要原始 Tensor
         
         # add bias
+        
         
 
 
@@ -188,6 +198,7 @@ class Sequential(Module):
         # TODO: Pass input x through each module in self.modules sequentially.
         for m in self.modules:
             x = m(x)
+        return x
         
 
 
@@ -198,8 +209,8 @@ class Sequential(Module):
 class ReLU(Module):
     def forward(self, x: Tensor) -> Tensor:
         # TODO: ReLU
-        from .tensor_functions import ReLU as relu
-        return relu.apply(x)
+        return x.relu() # 不需要再用.apply大开自动求导，relu里面已经封装了.apply()
+    
 
 # ==============================================================================
 # Part 4: Loss Function

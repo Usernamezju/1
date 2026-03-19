@@ -197,9 +197,18 @@ __global__ void mapKernel(
 
   // TODO: 
   // Obtain the current thread's 1D global ID, map it to the logical coordinates (output index)
+  // 计算出工号
+  int id = blockIdx.x * blockDim.x + threadIdx.x;
+  if(id > out_size) return;
+  // 线性转多维
+  to_index(id, out_shape, out_index,shape_size);
   // broadcast input index if needed
+  broadcast_index(out_index, out_shape, in_shape, in_index, shape_size, shape_size);
+  // 多维转线性
+  int in_pos  = index_to_position(in_index,  in_strides,  shape_size);
+  int out_pos = index_to_position(out_index, out_strides, shape_size);
   // use fn_id to process the input value, and write the result to the output.
-  
+  out[out_pos] = fn(fn_id, in_storage[in_pos]);
 }
 
 __global__ void reduceKernel(
@@ -215,13 +224,46 @@ __global__ void reduceKernel(
     int shape_size,
     int fn_id)
 {
-  // TODO: 
+  // TODO:
+  extern __shared__ float sdata[];
   // 1. Obtain the current thread's global ID (gid) and check if it is within the range of output elements.
+  // 一个block输出一个
+  int id = blockIdx.x;        
+  // block内线程编号
+  int ty = threadIdx.x;       
+  if (id >= out_size) return;
   // 2. Use gid to compute the output tensor's logical multi-dimensional index.
+  int out_index[MAX_DIMS];
+  to_index(id, out_shape, out_index, shape_size);
   // 3. Broadcast out_index into the source input tensor in_index if needed (handle broadcasting rules).
+  int a_index[MAX_DIMS];
+  for (int d = 0; d < shape_size; d++)
+    a_index[d] = out_index[d];   // 先复制，reduce_dim 那位在循环里逐个填
+  int dim_size = a_shape[reduce_dim];
   // 4. Convert in_index to the storage position for input, and out_index to output.
-  // 5. Apply the appropriate elementwise function (selected by fn_id) on the input value(s) and store the result in output.
-  
+  int out_pos = index_to_position(out_index, out_strides, shape_size);
+  //每个线程的串行处理
+  float acc = reduce_value;
+  for (int j = ty; j < dim_size; j += blockDim.x) {
+    a_index[reduce_dim] = j;
+    int a_pos = index_to_position(a_index, a_strides, shape_size);
+    acc = fn(fn_id, acc, a_storage[a_pos]);
+  }
+  sdata[ty] = acc;
+  //每一个线程同步
+  __syncthreads();
+  //树状规约
+  for (int stride = blockDim.x / 2; stride > 0; stride >>= 1) {
+    if (ty < stride) {
+      sdata[ty] = fn(fn_id, sdata[ty], sdata[ty + stride]);
+    }
+    __syncthreads();
+  }
+
+  //线程0写回全局内存
+  if (ty == 0) {
+    out[out_pos] = sdata[0];
+  }
 }
 
 __global__ void zipKernel(
@@ -240,14 +282,25 @@ __global__ void zipKernel(
     int b_shape_size,
     int fn_id)
 {
-  // TODO:
+  // TODO
   // 1. Get the current thread's global id (gid) and make sure it's within the output tensor out_size.
+  int id = blockIdx.x * blockDim.x + threadIdx.x;
+  if (id >= out_size) return;
   // 2. Compute the multi-dimensional output index.
+  int out_index[MAX_DIMS];
+  to_index(id, out_shape, out_index, out_shape_size);
   // 3. Broadcast out_index to a_index and b_index according to broadcasting rules:
   //    - Align dimensions from the right; if a dimension is 1, always use index 0, otherwise use the value from out_index.
+  int a_index[MAX_DIMS];
+  int b_index[MAX_DIMS];
+  broadcast_index(out_index, out_shape, a_shape, a_index, out_shape_size, a_shape_size);
+  broadcast_index(out_index, out_shape, b_shape, b_index, out_shape_size, b_shape_size);
   // 4. Convert logical indices to memory positions.
+  int out_pos = index_to_position(out_index, out_strides, out_shape_size);
+  int a_pos   = index_to_position(a_index,   a_strides,   a_shape_size);
+  int b_pos   = index_to_position(b_index,   b_strides,   b_shape_size);
   // 5. Read data from a_storage and b_storage, combine them using fn(fn_id, ...), and write the result back.
-
+  out[out_pos] = fn(fn_id, a_storage[a_pos], b_storage[b_pos]);
 }
 
 __global__ void MatrixMultiplyKernel(
@@ -265,29 +318,47 @@ __global__ void MatrixMultiplyKernel(
 
   // 1. Determine thread's logical coordinates and matrix boundaries
   //    Use blockIdx and threadIdx to locate the thread's assignment
+  int batch = blockIdx.z;
+  int row = blockIdx.y * TILE + threadIdx.y;
+  int col = blockIdx.x * TILE + threadIdx.x;
+  int ty = threadIdx.y;
+  int tx = threadIdx.x;
+  int m = a_shape[1];
+  int n = a_shape[2];
+  int p = b_shape[2];
 
   // 2. Allocate shared memory and initialize accumulator
   //    Allocate TILE x TILE shared memory As/Bs for caching, and local register c_value for accumulation
   // (This is handled after this insertion point via __shared__ arrays and c_value initialization)
+  __shared__ float As[TILE][TILE];
+  __shared__ float Bs[TILE][TILE];
+  float c_value = 0;
 
   // 3. Sliding window loop on the K dimension
   //    Iterate k_offset with step TILE, process multiple tiles (blocks) of matrix multiplication
+  for (int k_offset = 0; k_offset < n; k_offset += TILE) {
 
-  // 4. Cooperative loading of data blocks (Global Memory -> Shared Memory)
-  //    Each thread loads *one* element for a and b block; pad with zeros if out of range
+    // 4. Cooperative loading of data blocks (Global Memory -> Shared Memory)
+    //    Each thread loads *one* element for a and b block; pad with zeros if out of range
+    As[ty][tx] = (row < m && (k_offset + tx) < n) ? a_storage[batch * a_strides[0] + row * a_strides[1] + (k_offset + tx) * a_strides[2]] : 0;
+    Bs[ty][tx] = ((k_offset + ty) < n && col < p) ? b_storage[batch * b_strides[0] + (k_offset + ty) * b_strides[1] + col * b_strides[2]] : 0;//一行代码同时在两个方向上补0
 
-  // 5. First thread synchronization
-  //    Use __syncthreads() to ensure all threads have loaded data into shared mem before compute
+    // 5. First thread synchronization
+    //    Use __syncthreads() to ensure all threads have loaded data into shared mem before compute
+    __syncthreads();
 
-  // 6. Compute tile's local product (Compute)
-  //    Each thread computes on the shared memory As, Bs, accumulates result in c_value
+    // 6. Compute tile's local product (Compute)
+    //    Each thread computes on the shared memory As, Bs, accumulates result in c_value
+    for (int k = 0; k < TILE; ++k) c_value += As[ty][k] * Bs[k][tx];
 
-  // 7. Second thread synchronization
-  //    Second __syncthreads() before proceeding to next tile of K to avoid overwriting shared mem
+    // 7. Second thread synchronization
+    //    Second __syncthreads() before proceeding to next tile of K to avoid overwriting shared mem
+    __syncthreads();
+  }
 
   // 8. Eliminate invalid threads and write results (Shared Mem -> Global Mem)
   //    After all tiles, only legal threads write their result back to out using out_strides for index
-  
+  if (row < m && col < p) out[batch * out_strides[0] + row * out_strides[1] + col * out_strides[2]] = c_value;
 }
 
 __global__ void im2colKernel(
@@ -478,11 +549,13 @@ extern "C"
     cudaMemcpy(d_in_strides, in_strides, shape_size * sizeof(int), cudaMemcpyHostToDevice);
 
     int threadsPerBlock = BASE_THREAD_NUM;
-    int blocksPerGrid = (out_size + threadsPerBlock - 1) / threadsPerBlock;
-    mapKernel<<<blocksPerGrid, threadsPerBlock>>>(
-        d_out, d_out_shape, d_out_strides, out_size,
-        d_in, d_in_shape, d_in_strides,
-        shape_size, fn_id);
+    // 修改launch来适配树状规约
+    int sharedMemSize = threadsPerBlock * sizeof(float);
+    reduceKernel<<<out_size, threadsPerBlock, sharedMemSize>>>(
+    d_out, d_out_shape, d_out_strides, out_size,
+    d_a, d_a_shape, d_a_strides,
+    reduce_dim, reduce_value,   
+    shape_size, fn_id);
 
     // Copy back to the host
     cudaMemcpy(out, d_out, out_size * sizeof(float), cudaMemcpyDeviceToHost);

@@ -34,8 +34,9 @@ class MNISTIterator:
         self.images = images.astype(np.float32)
         self.labels = labels.astype(np.int64)
         # TODO: Reshape `images` to (N, 1, 28, 28) and normalize pixels to [0, 1].
-        images = images.reshape(images.shape[0], 1, 28, 28)
-        images = images / 255.0
+        self.images = images.reshape(images.shape[0], 1, 28, 28)
+        self.images = images / 255.0
+        
         # 灰度图的像素本来在0-255之间
 
 
@@ -54,17 +55,32 @@ class MNISTIterator:
         
         # 1. Calculate start and end indices for the current batch.
         start_idx = self.current_batch * self.batch_size
+        end_idx = min(start_idx + self.batch_size, self.num_samples)
+        # batch必须按indices切片，而不是直接按区间切原始数组；
+        # 否则shuffle=True时虽然打乱了索引，但真正返回的数据顺序并没有被打乱。
         # 2. Slice images and labels
-        images = self.images[start_idx:start_idx + self.batch_size]
+        batch_indices = self.indices[start_idx:end_idx]
+        images = self.images[batch_indices]
         # 3. One-hot encode labels
-        labels = self.one_hot_encode(self.labels[start_idx:start_idx + self.batch_size], num_classes)
-        # ？
+        labels = self.one_hot_encode(self.labels[batch_indices], num_classes)
         # 4. Convert to Tensors
-        image_tensor = self.backend.tensor(images)
-        label_tensor = self.backend.tensor(labels)
+        # image_tensor = self.backend.tensor(images)
+        # label_tensor = self.backend.tensor(labels)
+        # 弃用，函数名错误，我们的函数名为 tensor_from_numpy
+        # 设定好图片和后端
+        image_tensor = tensor_from_numpy(images, backend=self.backend)
+        label_tensor = tensor_from_numpy(labels, backend=self.backend)
         self.current_batch += 1
         return image_tensor, label_tensor
-        
+    @staticmethod
+    # 这里不加这个会报错
+    def one_hot_encode(labels: np.ndarray, num_classes: int) -> np.ndarray:
+        # 这里用np的原因是由于我们的原始image和label是numpy.ndarray，要先转换
+        # 先初始化为全0
+        encoded = np.zeros((labels.shape[0], num_classes), dtype=np.float32)
+        # 标签对应的为1
+        encoded[np.arange(labels.shape[0]), labels] = 1.0
+        return encoded
 
 # End Task 2.4
 

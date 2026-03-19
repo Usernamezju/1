@@ -76,7 +76,7 @@ class Function:
         # 3. Create the history.
         back = None #创建
         if need_grad:
-            back = minitorch.History(cls, ctx, vals) #赋值，保存新节点的运算历史，包括运算类型、亲节点及上下文,minitorch是包名
+            back = minitorch.History(cls, context, vals) #赋值，保存新节点的运算历史，包括运算类型、亲节点及上下文,minitorch是包名
         # 4. Create new Tensor with computed tensordata and history with the same backend.
         return minitorch.Tensor(c._tensor, back, backend=c.backend)  #c._tensor是表示传入张量的数据，backend代表后端，是用CPU还是GPU
         # End Task 1.1
@@ -405,12 +405,21 @@ class Conv2d(Function):
             padding: (ph, pw)
         """
         # 1. save the context for backward propagation
+        # apply()在运行时只能稳定接收Tensor，因此 nn.Conv2d.forward 里会先把stride,padding包成Tensor传进来,但卷积算子真正约定的语义仍是tuple。
+        stride_tuple = (
+            int(stride[0]) if not isinstance(stride, tuple) else int(stride[0]),
+            int(stride[1]) if not isinstance(stride, tuple) else int(stride[1]),
+        )
+        padding_tuple = (
+            int(padding[0]) if not isinstance(padding, tuple) else int(padding[0]),
+            int(padding[1]) if not isinstance(padding, tuple) else int(padding[1]),
+        )
         ctx.save_for_backward(input, weight, bias)
-        ctx.stride = stride
-        ctx.padding = padding
+        ctx.stride = stride_tuple
+        ctx.padding = padding_tuple
         
         # 2. call the conv2d method directly implemented in SimpleOps
-        out = input.f.conv2d(input, weight, stride, padding)
+        out = input.f.conv2d(input, weight, stride_tuple, padding_tuple)
         
         # 3. handle the bias (Bias)
         if bias is not None:
@@ -427,8 +436,8 @@ class Conv2d(Function):
         """
         # Unpack context
         input, weight, bias = ctx.saved_tensors
-        stride = ctx.stride
-        padding = ctx.padding
+        stride_tuple = ctx.stride
+        padding_tuple = ctx.padding
 
         # Use the backend's conv2d_backward 
 
@@ -441,7 +450,7 @@ class Conv2d(Function):
             d_bias = tensor_from_numpy(db_np, backend=grad_output.backend)
             d_bias.requires_grad_(False)
 
-        d_input, d_weight = grad_output.f.conv2d_backward(input, weight, grad_output, stride, padding)
+        d_input, d_weight = grad_output.f.conv2d_backward(input, weight, grad_output, stride_tuple, padding_tuple)
 
         return d_input, d_weight, d_bias, 0.0, 0.0
     
